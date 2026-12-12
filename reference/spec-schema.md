@@ -56,11 +56,22 @@
 |-|-|-|
 | `title` | 是 | 图题 |
 | `subtitle` | 否 | 副标题 |
-| `direction` | 否 | `auto`（默认，比较 LR/TB 与分带后自动选）、`LR`、`TB` |
+| `direction` | 否 | `auto`（默认，比较 LR/TB、分带与密度后自动选）、`LR`、`TB` |
 | `bands` | 否 | 每个分带包含的层数；给出后固定，否则自动比较 |
+| `density` | 否 | `normal` / `compact` / `tight`；给出后固定，否则自动比较 |
 | `canvas` | 否 | 目标物理尺寸；给出后工具会整体缩放并保证 viewBox 长宽比与之一致 |
+| `min_font_pt` | 否 | 最终导出尺寸下要求的最小字号，默认 7.0；不达标时编译状态为 `needs_more_space` |
 | `legend` | 否 | `auto`（默认）或 `none` |
 | `notes` | 否 | 图注数组 |
+
+### 校验的两种严重级别
+
+`validate_spec` 返回 `errors` 与 `warnings`：
+
+- **errors（编译中止）**：schema 不对、ID 非法或重复、`kind`/`flow` 不在规范内、连线端点不存在、字段类型错误、自环、分组成员非法。
+- **warnings（编译只告警，仍出图）**：未知字段、缺少 `evidence`、同名部件未用 `tag` 区分、步骤编号不连续或与流向矛盾、来源标注为缺失但未登记到 `missing`、分组成员不一致。
+
+这样设计是为了让 Agent 不会因为少写一个出处就拿不到任何图稿；`check` 阶段会把 warnings 全部按错误报告，必须清零后才算合格。
 
 ### nodes
 

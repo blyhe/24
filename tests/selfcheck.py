@@ -154,12 +154,99 @@ def main(argv=None):
     def missing_not_declared(spec):
         spec["nodes"][0]["evidence"] = "材料未说明"
 
-    mutated("缺来源", drop_evidence)
-    mutated("编号不连续", break_numbering)
+    mutated("缺来源", drop_evidence, expect_err=False)   # 编译只告警，check 才报错
+    mutated("编号不连续", break_numbering, expect_err=False)
     mutated("回路未标记", unmark_recycle)
-    mutated("同名部件未区分", same_label_no_tag)
+    mutated("同名部件未区分", same_label_no_tag, expect_err=False)
     mutated("连线端点不存在", dangling_edge)
-    mutated("缺失来源未登记", missing_not_declared)
+    mutated("缺失来源未登记", missing_not_declared, expect_err=False)
+
+    # ---- 5b. 告警类问题必须在 check 阶段被报出来 ----
+    for name, fn in (("缺来源", drop_evidence), ("编号不连续", break_numbering),
+                     ("同名部件未区分", same_label_no_tag), ("缺失来源未登记", missing_not_declared)):
+        spec = json.loads(json.dumps(base))
+        fn(spec)
+        path = out / f"warn-{name}.json"
+        path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+        svg = out / f"warn-{name}.svg"
+        code, so, se = run([str(SCRIPTS / "apparatus.py"), "compile", str(path), "--out", str(svg)])
+        if code != 0:
+            expect(f"告警类输入仍可编译：{name}", False, se.strip()[:200], results)
+            continue
+        code, so, se = run([str(SCRIPTS / "apparatus.py"), "check", str(path), str(svg)])
+        rep = parse_json(so)
+        expect(f"告警类问题在 check 阶段报错：{name}", code != 0 and bool(rep.get("errors")),
+               json.dumps(rep.get("errors"), ensure_ascii=False)[:200], results)
+
+    # ---- 5c. 未知字段只告警，不阻断编译 ----
+    spec = json.loads(json.dumps(base))
+    spec["nodes"][0]["note"] = "Agent 临时加的说明字段"
+    path = out / "extra-field.json"
+    path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    code, so, se = run([str(SCRIPTS / "apparatus.py"), "compile", str(path), "--out", str(out / "extra-field.svg")])
+    expect("未知字段不阻断编译", code == 0, se.strip()[:200], results)
+
+    # ---- 5d. 新图元（装置形态 + 生物实体）可用 ----
+    spec = {
+        "schema": "apparatus-spec/1",
+        "meta": {"title": "图元扩充自测", "direction": "auto", "canvas": {"width": 180, "height": 140, "unit": "mm"}},
+        "nodes": [
+            {"id": "t1", "label": "储罐", "kind": "tank", "detail": "500 L", "evidence": "自测 第 1 行"},
+            {"id": "p1", "label": "进料泵", "kind": "pump", "detail": "2 mL/min", "evidence": "自测 第 2 行"},
+            {"id": "c1", "label": "精馏塔", "kind": "column", "detail": "10 块板", "evidence": "自测 第 3 行"},
+            {"id": "h1", "label": "换热器", "kind": "exchanger", "detail": "ΔT 20 ℃", "evidence": "自测 第 4 行"},
+            {"id": "s1", "label": "温度探头", "kind": "sensor", "detail": "PT100", "evidence": "自测 第 5 行"},
+            {"id": "g1", "label": "受体基因", "kind": "gene", "evidence": "自测 第 6 行"},
+            {"id": "pr1", "label": "受体蛋白", "kind": "protein", "evidence": "自测 第 7 行"},
+            {"id": "cx", "label": "信号复合物", "kind": "complex", "evidence": "自测 第 8 行"},
+            {"id": "m1", "label": "代谢物", "kind": "metabolite", "evidence": "自测 第 9 行"}
+        ],
+        "edges": [
+            {"id": "a1", "from": "t1", "to": "p1", "flow": "material", "evidence": "自测 第 1 行"},
+            {"id": "a2", "from": "p1", "to": "c1", "flow": "material", "evidence": "自测 第 2 行"},
+            {"id": "a3", "from": "c1", "to": "h1", "flow": "energy", "evidence": "自测 第 3 行"},
+            {"id": "a4", "from": "s1", "to": "c1", "flow": "information", "evidence": "自测 第 4 行"},
+            {"id": "a5", "from": "g1", "to": "pr1", "flow": "sequence", "evidence": "自测 第 6 行"},
+            {"id": "a6", "from": "pr1", "to": "cx", "flow": "association", "evidence": "自测 第 7 行"},
+            {"id": "a7", "from": "cx", "to": "m1", "flow": "sequence", "evidence": "自测 第 8 行"}
+        ],
+        "groups": [{"id": "grp", "label": "细胞质", "members": ["pr1", "cx", "m1"], "evidence": "自测 第 7 行"}]
+    }
+    path = out / "kinds.json"
+    path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    svg = out / "kinds.svg"
+    code, so, se = run([str(SCRIPTS / "apparatus.py"), "compile", str(path), "--out", str(svg)])
+    info = parse_json(so)
+    expect("新图元可编译", code == 0 and info.get("font_ok") is True, se.strip()[:300] or json.dumps(info.get("warnings"), ensure_ascii=False)[:200], results)
+    if code == 0:
+        code, so, se = run([str(SCRIPTS / "apparatus.py"), "check", str(path), str(svg)])
+        rep = parse_json(so)
+        expect("新图元自检 errors=0", code == 0 and not rep.get("errors"),
+               json.dumps(rep.get("errors"), ensure_ascii=False)[:300], results)
+
+    # ---- 5e. 字号守卫：内容过密时必须报 needs_more_space ----
+    dense = {"schema": "apparatus-spec/1",
+             "meta": {"title": "密度自测", "direction": "auto",
+                      "canvas": {"width": 120, "height": 90, "unit": "mm"}, "min_font_pt": 7},
+             "nodes": [{"id": f"n{i}", "label": f"部件{i:02d}", "kind": "unit",
+                        "detail": f"{i} ℃", "evidence": f"自测 第 {i} 行"} for i in range(1, 25)],
+             "edges": [{"id": f"e{i}", "from": f"n{i}", "to": f"n{i + 1}", "flow": "material",
+                        "evidence": f"自测 第 {i} 行"} for i in range(1, 24)]}
+    path = out / "dense.json"
+    path.write_text(json.dumps(dense, ensure_ascii=False), encoding="utf-8")
+    code, so, se = run([str(SCRIPTS / "apparatus.py"), "compile", str(path), "--out", str(out / "dense.svg")])
+    info = parse_json(so)
+    expect("内容过密时报告字号不足", code == 0 and info.get("font_ok") is False
+           and info.get("status") == "needs_more_space",
+           json.dumps({"status": info.get("status"), "min_font_pt": info.get("min_font_pt")}, ensure_ascii=False), results)
+
+    # ---- 5f. 交付审计：缺 result.json 必须报错 ----
+    audit_dir = out / "audit-empty"
+    audit_dir.mkdir(exist_ok=True)
+    code, so, se = run([str(SCRIPTS / "audit_delivery.py"), "--out-dir", str(audit_dir)])
+    rep = parse_json(so)
+    expect("交付审计能发现缺失文件", code != 0 and any("result.json" in e for e in rep.get("errors", [])),
+           json.dumps(rep.get("errors"), ensure_ascii=False)[:200], results)
 
     # ---- 6. 汇总 ----
     failed = [r for r in results if not r["ok"]]

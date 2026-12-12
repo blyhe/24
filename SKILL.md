@@ -5,9 +5,44 @@ description: 从装置清单、工艺描述、研究方案或源数据表生成�
 
 # 从材料到可复核的装置图与技术路线图
 
-版本 1.1。本 Skill 只做"把已有材料画成别人能看懂、能改、能复跑的图"：不设计实验，不补造材料里没有的部件、连接或数值，不判断方案本身的科学合理性。图上每个实体都必须能指回原文；材料没说清的连接不画成既定事实，而是列进缺失表并在图注写明。
+版本 1.2。本 Skill 只做"把已有材料画成别人能看懂、能改、能复跑的图"：不设计实验，不补造材料里没有的部件、连接或数值，不判断方案本身的科学合理性。图上每个实体都必须能指回原文；材料没说清的连接不画成既定事实，而是列进缺失表并在图注写明。
 
 **两条铁律**：命令跑成功不等于图合格——`compile` 成功只说明规格合法，必须过了自检、渲染检查并实际看过图才算完成；看不清时优先改版式（加宽画布、增加分带、拆成多张），不要靠把字号缩到门槛以下来"通过"检查。
+
+## 最小可用闭环（预算紧张时先走这条）
+
+先把完整交付跑通，再回头打磨。四条命令即可得到一份可复核的交付：
+
+```bash
+S=/skills/weekly-skill/scripts
+python $S/apparatus.py compile spec.json --out /app/output/figure.svg   # 出可编辑图稿
+python $S/render.py /app/output/figure.svg --out-dir /app/output --prefix figure --dpi 300
+python $S/apparatus.py evidence spec.json --out /app/output/evidence.csv
+python $S/pack_result.py --case /input/case.json --out-dir /app/output --manifest manifest.json
+```
+
+跑通后再做 `check` / `inspect_figure.py` / `audit_delivery.py` 与目视复核。**任何时刻 `/app/output` 里都要有一份可用的 `result.json`**，不要等全部打磨完才写。
+
+## 最小规格示例（可直接复制后改内容）
+
+```json
+{
+  "schema": "apparatus-spec/1",
+  "meta": {"title": "图 1 装置示意图", "direction": "auto",
+           "canvas": {"width": 180, "height": 140, "unit": "mm"}, "min_font_pt": 7},
+  "nodes": [
+    {"id": "feed", "label": "储液瓶", "kind": "tank", "detail": "500 mL", "evidence": "材料 第 1 行"},
+    {"id": "pump", "label": "恒流泵", "kind": "pump", "detail": "2.0 mL/min", "evidence": "材料 第 2 行"},
+    {"id": "reactor", "label": "恒温反应器", "kind": "vessel", "detail": "80 ℃", "evidence": "材料 第 3 行"}
+  ],
+  "edges": [
+    {"id": "e1", "from": "feed", "to": "pump", "flow": "material", "label": "原料液", "evidence": "材料 第 1 行"},
+    {"id": "e2", "from": "pump", "to": "reactor", "flow": "material", "evidence": "材料 第 2 行"}
+  ]
+}
+```
+
+节点类型见 `reference/glyphs-and-legend.md`（装置类：`unit / instrument / vessel / tank / pump / column / exchanger / sensor`；流程类：`step / stage / milestone / decision`；物料类：`material / input / output / waste / data / external / note`；生物类：`gene / protein / complex / metabolite`）。**区室、单元、阶段等"容器"用 `groups` 表达**（如细胞质、细胞核、反应单元），成员写在 `members` 里。
 
 ## 何时使用
 
@@ -23,11 +58,11 @@ description: 从装置清单、工艺描述、研究方案或源数据表生成�
 
 ## 工作流程
 
-1. **读输入与定约束**。读取 `case.json` 与 `task.md`，原样保留 `case_id` 与 `output_contract` 的字段和类型；核对 `/input` 下每个实际文件（PDF 用文本/渲染工具实际打开，表格读实际行列）。确认目标图种（装置/流程/路线/图表）、尺寸与分辨率、是否要求局部编辑、是否指定图号（如 `figure03` 需回到原始论文定位该图并核对图注与条件）。先在 `/app/output` 放一份可用的最小结果和 `result.json`，再逐步完善。
+1. **读输入与定约束**。读取 `case.json` 与 `task.md`，原样保留 `case_id` 与 `output_contract` 的字段和类型；核对 `/input` 下每个实际文件（PDF 用文本/渲染工具实际打开，表格读实际行列）。确认目标图种（装置/流程/路线/图表）、尺寸与分辨率、是否要求局部编辑、是否指定图号。**若指定 `figure03` 等图号**：回到随案提供的原始论文，用 PDF 渲染工具把相关页导出成图片实际查看，定位该图所在页码与面板，核对正文描述、图注、实验条件与修订版本；图号或文件名本身不能证明图的内容。**若原图只有位图**：保留位图作底图，在其上叠加可编辑覆盖层（SVG 分层），并在结果中写明"底层为位图，无法做矢量级区域差异检查"。
 
-2. **建立结构化中间表示**（这是本 Skill 的核心，不要跳过）。写 `spec.json`：节点记 `id / label / kind / detail / evidence`（`evidence` 必须是可定位的出处，如"材料 第 3 行""方法 2.1 第 2 句""数据表 第 5 行"）；连线记 `id / from / to / flow / label / evidence`。同类部件用 `tag` 区分（如两台泵标 A/B）；步骤用 `step` 编号；回流用 `recycle: true`；材料缺失或前后矛盾的连接不要画进图里，而是写进 `missing` 数组并在 `meta.notes` 说明。流向类型只能用图元规范里的值（见 `reference/glyphs-and-legend.md`），不要自造颜色或线型。
+2. **建立结构化中间表示**（这是本 Skill 的核心，不要跳过）。写 `spec.json`：节点记 `id / label / kind / detail / evidence`（`evidence` 必须是可定位的出处，如"材料 第 3 行""方法 2.1 第 2 句""数据表 第 5 行"）；连线记 `id / from / to / flow / label / evidence`。同类部件用 `tag` 区分（如两台泵标 A/B）；步骤用 `step` 编号；回流用 `recycle: true`；容器/区室用 `groups`；材料缺失或前后矛盾的连接不要画进图里，而是写进 `missing` 数组并在 `meta.notes` 说明。流向类型只能用图元规范里的值（见 `reference/glyphs-and-legend.md`），不要自造颜色或线型。**写完立刻编译一次**——缺 `evidence`、多写未知字段都只是告警，不会挡住出图；但端点不存在、类型非法会直接报错，必须先修。
 
-3. **编译成可编辑图稿**。`python /skills/weekly-skill/scripts/apparatus.py compile spec.json --out figure.svg`，同时得到 `figure.layout.json`。方向用 `meta.direction: auto`（工具会比较 LR/TB、分带数与常规/紧凑密度，选贴合目标画布、字号最可读的一种）；需要固定时写 `LR` 或 `TB`，层数多时用 `meta.bands` 指定每带层数。局部放大用 `insets`（工具会在放大框内重绘成员节点并自行裁剪连线）。图例由实际用到的流向与节点类型自动生成，保证图例与图形一致；连线交叉处自动画桥接弧，表示"此处不连接"。
+3. **编译成可编辑图稿**。`python /skills/weekly-skill/scripts/apparatus.py compile spec.json --out figure.svg`，同时得到 `figure.layout.json`。方向用 `meta.direction: auto`（工具会比较 LR/TB、分带数与 normal/compact/tight 三档密度，优先保证最小字号达标）；需要固定时写 `LR` 或 `TB`，层数多时用 `meta.bands` 指定每带层数。局部放大用 `insets`（工具会在放大框内重绘成员节点并自行裁剪连线）。图例由实际用到的流向与节点类型自动生成；连线交叉处自动画桥接弧，表示"此处不连接"。编译输出里的 `min_font_pt` / `font_ok` 是硬指标：`font_ok=false`（状态 `needs_more_space`）时必须加大画布、增加分带或拆成多张图，**不允许就这样交付**。
 
 4. **独立自检，必须清零**。`python .../apparatus.py check spec.json figure.svg --report check.json`。它不依赖编译期状态，独立解析 SVG，检查：规格字段与来源完整性、同名部件是否用 tag 区分、步骤编号是否连续且沿流向递增、连线端点与箭头是否落在正确一侧、连线是否穿过无关节点、节点/标签是否重叠或越界、图例是否覆盖全部实际用到的类型。**errors 必须为 0**；warnings（交叉、留白、重复连线等）逐条判断是修图还是写进说明。
 
@@ -37,7 +72,7 @@ description: 从装置清单、工艺描述、研究方案或源数据表生成�
 
 7. **数据图表**（任务给的是源数据时）。`python .../chart.py compile spec.json --out figure.svg`，再 `python .../chart.py check spec.json figure.svg` 重新读源表逐点核对图上数值、系列数与坐标域。缺失值不得补零或插补，用独立图元标注并进图例。
 
-8. **交付与复核**。`python .../apparatus.py evidence spec.json --out evidence.csv` 生成元素来源清单；`python .../pack_result.py --case /input/case.json --out-dir /app/output --manifest manifest.json` 按真实 `output_contract` 组装并校验 `result.json`（被引用文件必须真实存在）。最后把输出目录复制到空目录，用同一份 `spec.json` 重跑一次，确认能复现同一张图；材料缺失、无法判断、运行失败要分别写明，不要用一段说明文字代替图。交付说明里要写清：产物路径与尺寸、用了哪个渲染器与档位、视觉复核结论、以及仍然存在的限制。
+8. **交付与复核**。`python .../apparatus.py evidence spec.json --out evidence.csv` 生成元素来源清单；`python .../pack_result.py --case /input/case.json --out-dir /app/output --manifest manifest.json` 按真实 `output_contract` 组装并校验 `result.json`（被引用文件必须真实存在）。最后 `python .../audit_delivery.py --out-dir /app/output --case /input/case.json --report delivery-audit.json` 做交付完整性审计：result.json 字段与 case_id、可编辑 SVG 可解析且带图层、PNG/PDF 为真实文件、被引用的路径都可读、来源清单与 GITHUB_URL.txt 是否就位；按它的 `next_actions` 补齐后再交付。把输出目录复制到空目录，用同一份 `spec.json` 重跑一次确认能复现同一张图；材料缺失、无法判断、运行失败要分别写明。交付说明里要写清：产物路径与尺寸、用了哪个渲染器与档位、视觉复核结论、以及仍然存在的限制。
 
 ## 脚本与依赖
 
@@ -52,6 +87,7 @@ description: 从装置清单、工艺描述、研究方案或源数据表生成�
 | `check_edit.py` | 局部编辑的"区域外未改动"三重证明 |
 | `export_html.py` | 单文件离线 HTML 预览（缩放、拖动、下载源文件） |
 | `pack_result.py` | 按 `output_contract` 组装并校验 `result.json` |
+| `audit_delivery.py` | 交付完整性审计（输出目录是否齐备、路径是否可读） |
 | `tests/selfcheck.py` | 用 `examples/` 跑通全链路并验证异常输入会被拒绝 |
 
 ## 修复循环的纪律
@@ -69,16 +105,17 @@ MuPDF/PyMuPDF 的 SVG 渲染器**不支持** `marker-end`、`stroke-dasharray`�
 - **接口信息冲突**（两处描述的连接方向不同）：两条都列出定位与原文，主图只画材料明确支持的那条，另一条进 `missing`。
 - **字体缺失**：优先用 CJK 字体链（`Noto Sans CJK SC` → `Source Han Sans SC` → `Microsoft YaHei` → `PingFang SC` → `Droid Sans Fallback`）；导出后用 `inspect_figure.py` 确认每条文字都能从 PDF 提取到。
 - **导出失败**：换 `render.py --prefer` 指定渲染器；仍失败则交付 SVG 并如实写明未导出 PNG/PDF 及原因。
-- **画布溢出**：工具会依次尝试分带、紧凑密度，再整体缩放并告警；若最小字号仍低于目标档位，**加大画布、增加分带或拆成多张图**，不要靠缩到看不清来"塞进去"。
+- **画布溢出**：`compile` 会依次尝试分带与 normal/compact/tight 三档密度；仍放不下时状态变成 `needs_more_space` 且 `font_ok=false`，此时必须**加大画布、增加分带或拆成多张图**，不要就这样交付。
 - **无法定位来源**：宁可标为缺失，也不要凭领域常识补一条连接。
 - **无法查看渲染结果**：在结果中写"视觉复核未执行"，不要用自检通过代替目视结论。
+- **原图只有位图**：保留位图作底图 + 可编辑覆盖层，并写明无法做矢量级区域差异检查。
 
 ## 自查清单（交付前逐条确认）
 
 1. 图上每个实体、每条连线都能在 `evidence.csv` 找到出处；缺失项在 `missing` 与图注里。
 2. `check.json` 的 errors 为 0；warnings（交叉、留白、重复连线等）都有处理结论。
-3. `export-checks.json` 的 errors 为 0；所用档位的最小字号达标（如 `journal` ≥ 7 pt）。
+3. `export-checks.json` 的 errors 为 0；`compile` 的 `font_ok` 为 true，最小字号达到所用档位（如 `journal` ≥ 7 pt）。
 4. 实际打开过 PNG/PDF：中文正常、箭头方向与材料一致、编号与正文顺序一致、图例与图形一致、交叉处有桥接弧、无重叠无裁切。
 5. 局部编辑时 `edit-check/report.json` 的 `changed_outside` 为 0。
-6. `result.json` 用的是真实 `output_contract` 的字段名与类型，`case_id` 原值保留，所有引用文件在输出目录内可读。
+6. `audit_delivery.py` 的 errors 为 0；`result.json` 用的是真实 `output_contract` 的字段名与类型，`case_id` 原值保留，所有引用文件在输出目录内可读。
 7. 输出目录能整体拷走并用同一份 `spec.json` 重跑出同一张图。

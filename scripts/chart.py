@@ -44,6 +44,25 @@ def num(v):
     return f"{v:.2f}".rstrip("0").rstrip(".") if isinstance(v, float) else str(v)
 
 
+def source_num(raw):
+    return str(raw).strip()
+
+
+def is_missing_point(point, kind):
+    return point["y"] is None or (kind == "scatter" and point["x"] is None)
+
+
+def chart_y_domain(chart, kind, values):
+    y_min = chart.get("y_min", min(values))
+    y_max = chart.get("y_max", max(values))
+    if kind in ("bar", "grouped_bar"):
+        y_min, y_max = min(0, y_min), max(0, y_max)
+    if y_max <= y_min:
+        y_max = y_min + 1
+    ticks = nice_ticks(y_min, y_max, 5)
+    return y_min, y_max, min(y_min, ticks[0]), max(y_max, ticks[-1])
+
+
 def char_width(ch, size):
     o = ord(ch)
     if o >= 0x2E80 or 0xFF00 <= o <= 0xFF60 or 0x3000 <= o <= 0x303F:
@@ -131,8 +150,8 @@ def build_series(spec, rows, header):
     kind = chart["type"]
     series_defs = []
     if kind == "scatter":
-        series_defs.append({"key": chart["y"] if isinstance(chart.get("y"), str) else chart["y"][0],
-                            "label": (chart.get("series_labels") or {}).get(chart["y"], chart["y"])})
+        key = chart["y"] if isinstance(chart.get("y"), str) else chart["y"][0]
+        series_defs.append({"key": key, "label": (chart.get("series_labels") or {}).get(key, key)})
     else:
         for col in chart["y"]:
             series_defs.append({"key": col, "label": (chart.get("series_labels") or {}).get(col, col)})
@@ -180,19 +199,16 @@ def compile_chart(spec, data_path):
     meta = spec.get("meta") or {}
     kind = chart["type"]
 
-    values = [p["y"] for s in series for p in s["points"] if p["y"] is not None]
+    values = [p["y"] for s in series for p in s["points"]
+              if p["y"] is not None and (kind != "scatter" or p["x"] is not None)]
     if not values:
         raise SpecError("数据表中没有任何可绘制的数值")
-    y_min = chart.get("y_min", 0 if kind in ("bar", "grouped_bar") else min(values))
-    y_max = chart.get("y_max", max(values))
-    if y_max <= y_min:
-        y_max = y_min + 1
+    y_min, y_max, y_lo, y_hi = chart_y_domain(chart, kind, values)
     ticks = nice_ticks(y_min, y_max, 5)
-    y_lo, y_hi = min(y_min, ticks[0]), max(y_max, ticks[-1])
 
     canvas_w, canvas_h = 760, 520
     left, right, top, bottom = 86, 30, 66, 92
-    legend_w = 150 if len(series) > 1 or any(p["y"] is None for s in series for p in s["points"]) else 0
+    legend_w = 150
     plot = {"x": left, "y": top, "w": canvas_w - left - right - legend_w, "h": canvas_h - top - bottom}
 
     def y_to_px(v):
@@ -219,6 +235,10 @@ def compile_chart(spec, data_path):
                      f'fill="none" stroke="#e3e6ea" stroke-width="1"/>')
         parts.append(f'<text x="{num(plot["x"] - 8)}" y="{num(y + 4)}" font-family="{FONT}" font-size="11" '
                      f'text-anchor="end" fill="#333333">{esc(num(t))}</text>')
+    if kind in ("bar", "grouped_bar") and y_lo <= 0 <= y_hi:
+        zero_y = y_to_px(0)
+        parts.append(f'<path id="axis-zero" d="M{num(plot["x"])} {num(zero_y)}L{num(plot["x"] + plot["w"])} {num(zero_y)}" '
+                     f'fill="none" stroke="#333333" stroke-width="1.4"/>')
     parts.append(f'<path d="M{num(plot["x"])} {num(plot["y"])}L{num(plot["x"])} {num(plot["y"] + plot["h"])}'
                  f'L{num(plot["x"] + plot["w"])} {num(plot["y"] + plot["h"])}" fill="none" stroke="#333333" stroke-width="1.4"/>')
     if meta.get("y_label"):
@@ -258,15 +278,19 @@ def compile_chart(spec, data_path):
                                  f'font-size="9.5" text-anchor="middle" fill="{MISSING_COLOR}">缺失</text>')
                     parts.append('</g>')
                     continue
-                top_y = y_to_px(p["y"])
-                h = plot["y"] + plot["h"] - top_y
+                value_y = y_to_px(p["y"])
+                zero_y = y_to_px(0)
+                top_y, bottom_y = min(value_y, zero_y), max(value_y, zero_y)
+                h = bottom_y - top_y
+                raw_value = source_num(p["raw_y"])
                 parts.append(f'<g id="pt-{esc(s["key"])}-{ci}" data-series="{esc(s["key"])}" data-row="{p["row"]}" '
-                             f'data-value="{num(p["y"])}">')
+                             f'data-value="{esc(raw_value)}">')
                 parts.append(f'<rect x="{num(cx)}" y="{num(top_y)}" width="{num(bar_w)}" height="{num(h)}" '
                              f'fill="{color}" stroke="none"/>')
                 if chart.get("value_labels", True):
-                    parts.append(f'<text x="{num(cx + bar_w / 2)}" y="{num(top_y - 5)}" font-family="{FONT}" '
-                                 f'font-size="10.5" text-anchor="middle" fill="#333333">{esc(num(p["y"]))}</text>')
+                    label_y = top_y - 5 if p["y"] >= 0 else bottom_y + 12
+                    parts.append(f'<text x="{num(cx + bar_w / 2)}" y="{num(label_y)}" font-family="{FONT}" '
+                                 f'font-size="10.5" text-anchor="middle" fill="#333333">{esc(raw_value)}</text>')
                 parts.append('</g>')
         for ci, cat in enumerate(cats):
             cx = plot["x"] + slot * (ci + 0.5)
@@ -296,7 +320,7 @@ def compile_chart(spec, data_path):
                 py = y_to_px(p["y"])
                 current.append((px, py))
                 parts.append(f'<g id="pt-{esc(s["key"])}-{ci}" data-series="{esc(s["key"])}" data-row="{p["row"]}" '
-                             f'data-value="{num(p["y"])}">')
+                             f'data-value="{esc(source_num(p["raw_y"]))}">')
                 parts.append(f'<circle cx="{num(px)}" cy="{num(py)}" r="4" fill="{color}" stroke="#ffffff" stroke-width="1.2"/>')
                 parts.append('</g>')
             if current:
@@ -319,12 +343,16 @@ def compile_chart(spec, data_path):
             x_hi = x_lo + 1
         for ci, p in enumerate(s["points"]):
             mapping.append({"series": s["key"], "label": s["label"], "row": p["row"], "x": p["x"], "y": p["y"]})
+            raw_x = source_num(p["raw_x"]) if p["x"] is not None else "missing"
             if p["x"] is None or p["y"] is None:
+                raw_y = source_num(p["raw_y"]) if p["y"] is not None else "missing"
+                parts.append(f'<g id="pt-{esc(s["key"])}-{ci}" data-series="{esc(s["key"])}" data-row="{p["row"]}" '
+                             f'data-x="{esc(raw_x)}" data-value="{esc(raw_y)}" data-missing="true"/>')
                 continue
             px = plot["x"] + (p["x"] - x_lo) / (x_hi - x_lo) * plot["w"]
             py = y_to_px(p["y"])
             parts.append(f'<g id="pt-{esc(s["key"])}-{ci}" data-series="{esc(s["key"])}" data-row="{p["row"]}" '
-                         f'data-x="{num(p["x"])}" data-value="{num(p["y"])}">')
+                         f'data-x="{esc(raw_x)}" data-value="{esc(source_num(p["raw_y"]))}">')
             parts.append(f'<circle cx="{num(px)}" cy="{num(py)}" r="4.5" fill="{PALETTE[0]}" stroke="#ffffff" stroke-width="1.2"/>')
             parts.append('</g>')
         for t in nice_ticks(x_lo, x_hi, 5):
@@ -336,7 +364,7 @@ def compile_chart(spec, data_path):
 
     # 图例层
     legend_items = [{"name": s["label"], "color": PALETTE[si % len(PALETTE)]} for si, s in enumerate(series)]
-    if any(p["y"] is None for s in series for p in s["points"]):
+    if any(is_missing_point(p, kind) for s in series for p in s["points"]):
         legend_items.append({"name": "缺失值", "color": MISSING_COLOR, "missing": True})
     parts.append('<g id="layer-legend">')
     lx = plot["x"] + plot["w"] + 22
@@ -371,44 +399,66 @@ def check_chart(spec, svg_path, data_path):
     errors, warnings, facts = [], [], {}
     header, rows = load_data(data_path)
     series = build_series(spec, rows, header)
+    chart = spec["chart"]
+    chart_type = chart["type"]
     root = ET.parse(svg_path).getroot()
     points = [el for el in root.iter() if (el.get("id") or "").startswith("pt-")]
     facts["svg_points"] = len(points)
     expected = []
     for s in series:
         for p in s["points"]:
-            expected.append((s["key"], p["row"], p["y"]))
+            expected.append((s["key"], p["row"], p["y"], p))
     facts["expected_points"] = len(expected)
     if len(points) != len(expected):
         errors.append(f"图上数据点 {len(points)} 个，源数据应为 {len(expected)} 个")
     by_row = {}
     for el in points:
         by_row[(el.get("data-series"), el.get("data-row"))] = el
-    for key, row, value in expected:
+    for key, row, value, point in expected:
         el = by_row.get((key, str(row)))
         if el is None:
             errors.append(f"缺少数据点：系列 {key} 第 {row} 行")
             continue
         raw = el.get("data-value")
-        if value is None:
-            if raw != "missing" or el.get("data-missing") != "true":
-                errors.append(f"系列 {key} 第 {row} 行是缺失值，图上必须标为 missing")
+        missing = is_missing_point(point, chart_type)
+        expected_raw = source_num(point["raw_y"]) if value is not None else "missing"
+        if missing:
+            if el.get("data-missing") != "true" or raw != expected_raw:
+                errors.append(f"系列 {key} 第 {row} 行是缺失值，图上必须保留原值并标为 missing")
+        elif raw == "missing":
+            errors.append(f"系列 {key} 第 {row} 行有数值 {value}，图上却被画成缺失")
         else:
-            if raw == "missing":
-                errors.append(f"系列 {key} 第 {row} 行有数值 {value}，图上却被画成缺失")
+            try:
+                if float(raw) != value or raw != expected_raw:
+                    errors.append(f"系列 {key} 第 {row} 行图上数值 {raw} 与源数据 {expected_raw} 不一致")
+            except ValueError:
+                errors.append(f"系列 {key} 第 {row} 行的 data-value 无法解析：{raw!r}")
+        if chart_type == "scatter":
+            expected_x = source_num(point["raw_x"]) if point["x"] is not None else "missing"
+            if el.get("data-x") != expected_x:
+                errors.append(f"系列 {key} 第 {row} 行图上 x 值 {el.get('data-x')} 与源数据 {expected_x} 不一致")
+        if chart_type in ("bar", "grouped_bar") and not missing:
+            rect = el.find(".//" + f"{{{SVG_NS}}}rect")
+            zero_axis = root.find(".//*[@id='axis-zero']")
+            if rect is None or zero_axis is None:
+                errors.append(f"系列 {key} 第 {row} 行柱体缺少矩形或零轴")
             else:
                 try:
-                    if abs(float(raw) - value) > 1e-6:
-                        errors.append(f"系列 {key} 第 {row} 行图上数值 {raw} 与源数据 {value} 不一致")
-                except ValueError:
-                    errors.append(f"系列 {key} 第 {row} 行的 data-value 无法解析：{raw!r}")
-    # 坐标域必须覆盖全部数值
-    chart = spec["chart"]
-    values = [p["y"] for s in series for p in s["points"] if p["y"] is not None]
+                    rect_y, rect_h = float(rect.get("y")), float(rect.get("height"))
+                    zero_y = float(re.match(r"M[-+0-9.eE]+ ([-+0-9.eE]+)", zero_axis.get("d")).group(1))
+                    if rect_h < 0 or min(abs(rect_y - zero_y), abs(rect_y + rect_h - zero_y)) > 0.02:
+                        errors.append(f"系列 {key} 第 {row} 行柱体必须从零轴延伸且高度非负")
+                except (TypeError, ValueError, AttributeError):
+                    errors.append(f"系列 {key} 第 {row} 行柱体坐标无效")
+    # 坐标域必须覆盖全部可绘制数值；柱图域包含零轴。
+    values = [p["y"] for s in series for p in s["points"]
+              if p["y"] is not None and (chart_type != "scatter" or p["x"] is not None)]
     if values:
-        y_min = chart.get("y_min", 0 if chart["type"] in ("bar", "grouped_bar") else min(values))
-        y_max = chart.get("y_max", max(values))
-        if min(values) < y_min - 1e-9 or max(values) > y_max + 1e-9:
+        configured_min = chart.get("y_min", min(0, min(values)) if chart_type in ("bar", "grouped_bar") else min(values))
+        configured_max = chart.get("y_max", max(0, max(values)) if chart_type in ("bar", "grouped_bar") else max(values))
+        y_min, y_max, _, _ = chart_y_domain(chart, chart_type, values)
+        if (min(values) < y_min - 1e-9 or max(values) > y_max + 1e-9
+                or (chart_type in ("bar", "grouped_bar") and (configured_min > 0 or configured_max < 0))):
             errors.append("坐标域没有覆盖全部数据点，会出现越界或截断")
         facts["y_range"] = [y_min, y_max]
     # 图例必须覆盖全部系列
@@ -419,7 +469,7 @@ def check_chart(spec, svg_path, data_path):
     for s in series:
         if s["label"] not in legend_text:
             errors.append(f"图例缺少系列 {s['label']}")
-    if any(p["y"] is None for s in series for p in s["points"]) and "缺失值" not in legend_text:
+    if any(is_missing_point(p, chart_type) for s in series for p in s["points"]) and "缺失值" not in legend_text:
         errors.append("存在缺失值但图例没有缺失值条目")
     for el in root.iter():
         if el.get("stroke-dasharray") or el.get("clip-path") or el.tag.endswith("marker"):

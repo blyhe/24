@@ -4,178 +4,37 @@
     "title": "图 1 连续流反应装置示意图（示例，非正式案例）",
     "subtitle": "示例输入：自拟装置清单，用于验证 Skill 流程",
     "direction": "auto",
-    "canvas": {
-      "width": 180,
-      "height": 140,
-      "unit": "mm"
-    },
-    "notes": [
-      "示例数据仅用于演示接口，不代表任何真实实验条件。"
-    ]
+    "canvas": {"width": 180, "height": 140, "unit": "mm"},
+    "min_font_pt": 7,
+    "notes": ["示例数据仅用于演示接口，不代表任何真实实验条件。"]
   },
   "nodes": [
-    {
-      "id": "feed",
-      "label": "储液瓶",
-      "kind": "vessel",
-      "detail": "500 mL 原料液",
-      "evidence": "示例材料 第 1 行",
-      "group": "g1"
-    },
-    {
-      "id": "pump",
-      "label": "恒流泵",
-      "kind": "instrument",
-      "detail": "流速 2.0 mL/min",
-      "evidence": "示例材料 第 2 行",
-      "group": "g1"
-    },
-    {
-      "id": "reactor",
-      "label": "恒温反应器",
-      "kind": "vessel",
-      "detail": "80 ℃ · 30 min",
-      "evidence": "示例材料 第 3 行",
-      "group": "g1"
-    },
-    {
-      "id": "cond",
-      "label": "冷凝器",
-      "kind": "unit",
-      "detail": "冷却水 15 ℃",
-      "evidence": "示例材料 第 4 行",
-      "group": "g2"
-    },
-    {
-      "id": "product",
-      "label": "产物收集瓶",
-      "kind": "vessel",
-      "detail": "冰浴避光",
-      "evidence": "示例材料 第 5 行",
-      "group": "g2"
-    },
-    {
-      "id": "waste",
-      "label": "废液瓶",
-      "kind": "waste",
-      "detail": "碱液吸收",
-      "evidence": "示例材料 第 6 行",
-      "group": "g2"
-    },
-    {
-      "id": "ctrl",
-      "label": "温控仪",
-      "kind": "instrument",
-      "detail": "PID 控温",
-      "evidence": "示例材料 第 7 行"
-    },
-    {
-      "id": "bath",
-      "label": "循环水浴",
-      "kind": "unit",
-      "detail": "回流夹套",
-      "evidence": "示例材料 第 8 行"
-    }
+    {"id": "feed", "label": "储液瓶", "kind": "tank", "detail": "500 mL 原料液", "evidence": "示例材料 第 1 行", "group": "g1"},
+    {"id": "pump", "label": "恒流泵", "kind": "pump", "detail": "流速 2.0 mL/min", "evidence": "示例材料 第 2 行", "group": "g1"},
+    {"id": "reactor", "label": "恒温反应器", "kind": "vessel", "detail": "80 ℃ · 30 min", "evidence": "示例材料 第 3 行", "group": "g1"},
+    {"id": "cond", "label": "冷凝器", "kind": "exchanger", "detail": "冷却水 15 ℃", "evidence": "示例材料 第 4 行", "group": "g2"},
+    {"id": "product", "label": "产物收集瓶", "kind": "tank", "detail": "冰浴避光", "evidence": "示例材料 第 5 行", "group": "g2"},
+    {"id": "waste", "label": "废液瓶", "kind": "waste", "detail": "碱液吸收", "evidence": "示例材料 第 6 行", "group": "g2"},
+    {"id": "ctrl", "label": "温控仪", "kind": "instrument", "detail": "PID 控温", "evidence": "示例材料 第 7 行"},
+    {"id": "bath", "label": "循环水浴", "kind": "unit", "detail": "回流夹套", "evidence": "示例材料 第 8 行"},
+    {"id": "probe", "label": "温度探头", "kind": "sensor", "detail": "PT100", "evidence": "示例材料 第 9 行"}
   ],
   "edges": [
-    {
-      "id": "e1",
-      "from": "feed",
-      "to": "pump",
-      "flow": "material",
-      "label": "原料液",
-      "evidence": "示例材料 第 1 行：储液瓶经管路连接恒流泵入口"
-    },
-    {
-      "id": "e2",
-      "from": "pump",
-      "to": "reactor",
-      "flow": "material",
-      "label": "2.0 mL/min",
-      "evidence": "示例材料 第 2 行：泵出口接反应器底部入口"
-    },
-    {
-      "id": "e3",
-      "from": "reactor",
-      "to": "cond",
-      "flow": "material",
-      "label": "反应液",
-      "evidence": "示例材料 第 3 行：反应器顶部出口接冷凝器"
-    },
-    {
-      "id": "e4",
-      "from": "cond",
-      "to": "product",
-      "flow": "material",
-      "label": "馏出物",
-      "evidence": "示例材料 第 4 行：冷凝液流入收集瓶"
-    },
-    {
-      "id": "e5",
-      "from": "reactor",
-      "to": "waste",
-      "flow": "waste",
-      "label": "尾气/废液",
-      "evidence": "示例材料 第 6 行：反应器旁路排入废液瓶"
-    },
-    {
-      "id": "e6",
-      "from": "ctrl",
-      "to": "reactor",
-      "flow": "control",
-      "label": "控温信号",
-      "evidence": "示例材料 第 7 行：温控仪控制反应器夹套"
-    },
-    {
-      "id": "e7",
-      "from": "bath",
-      "to": "reactor",
-      "flow": "recycle",
-      "recycle": true,
-      "label": "夹套循环水",
-      "evidence": "示例材料 第 8 行：循环水浴回流至反应器夹套"
-    },
-    {
-      "id": "e8",
-      "from": "ctrl",
-      "to": "bath",
-      "flow": "information",
-      "label": "温度读数",
-      "evidence": "示例材料 第 7 行：温控仪读取水浴温度"
-    }
+    {"id": "e1", "from": "feed", "to": "pump", "flow": "material", "label": "原料液", "evidence": "示例材料 第 1 行：储液瓶经管路连接恒流泵入口"},
+    {"id": "e2", "from": "pump", "to": "reactor", "flow": "material", "label": "2.0 mL/min", "evidence": "示例材料 第 2 行：泵出口接反应器底部入口"},
+    {"id": "e3", "from": "reactor", "to": "cond", "flow": "material", "label": "反应液", "evidence": "示例材料 第 3 行：反应器顶部出口接冷凝器"},
+    {"id": "e4", "from": "cond", "to": "product", "flow": "material", "label": "馏出物", "evidence": "示例材料 第 4 行：冷凝液流入收集瓶"},
+    {"id": "e5", "from": "reactor", "to": "waste", "flow": "waste", "label": "尾气/废液", "evidence": "示例材料 第 6 行：反应器旁路排入废液瓶"},
+    {"id": "e6", "from": "ctrl", "to": "reactor", "flow": "control", "label": "控温信号", "evidence": "示例材料 第 7 行：温控仪控制反应器夹套"},
+    {"id": "e7", "from": "bath", "to": "reactor", "flow": "recycle", "recycle": true, "label": "夹套循环水", "evidence": "示例材料 第 8 行：循环水浴回流至反应器夹套"},
+    {"id": "e8", "from": "ctrl", "to": "bath", "flow": "information", "label": "温度读数", "evidence": "示例材料 第 7 行：温控仪读取水浴温度"},
+    {"id": "e9", "from": "probe", "to": "reactor", "flow": "information", "label": "实测温度", "evidence": "示例材料 第 9 行：探头插入反应器测温口"}
   ],
   "groups": [
-    {
-      "id": "g1",
-      "label": "进料与反应单元",
-      "members": [
-        "feed",
-        "pump",
-        "reactor"
-      ],
-      "evidence": "示例材料 第 1-3 行"
-    },
-    {
-      "id": "g2",
-      "label": "分离与收集单元",
-      "members": [
-        "cond",
-        "product",
-        "waste"
-      ],
-      "evidence": "示例材料 第 4-6 行"
-    }
+    {"id": "g1", "label": "进料与反应单元", "members": ["feed", "pump", "reactor"], "evidence": "示例材料 第 1-3 行"},
+    {"id": "g2", "label": "分离与收集单元", "members": ["cond", "product", "waste"], "evidence": "示例材料 第 4-6 行"}
   ],
   "insets": [
-    {
-      "id": "z1",
-      "label": "局部放大：反应器接口",
-      "members": [
-        "reactor",
-        "cond"
-      ],
-      "scale": 1.8,
-      "evidence": "示例材料 第 3-4 行"
-    }
+    {"id": "z1", "label": "局部放大：反应器接口", "members": ["reactor", "cond"], "scale": 1.8, "evidence": "示例材料 第 3-4 行"}
   ]
 }

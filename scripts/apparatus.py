@@ -35,6 +35,11 @@ NODE_KINDS = {
     "unit":       {"name": "装置单元", "shape": "roundrect", "fill": "#e8f0fe", "stroke": "#1a4f8a"},
     "instrument": {"name": "仪器", "shape": "roundrect", "fill": "#eaf7ee", "stroke": "#1e7b45"},
     "vessel":     {"name": "容器/反应器", "shape": "rect", "fill": "#fff4e5", "stroke": "#b06a00"},
+    "tank":       {"name": "储罐/料仓", "shape": "cylinder", "fill": "#fff4e5", "stroke": "#b06a00"},
+    "pump":       {"name": "泵/风机", "shape": "circle", "fill": "#eaf7ee", "stroke": "#1e7b45"},
+    "column":     {"name": "塔/柱", "shape": "cylinder", "fill": "#e8f0fe", "stroke": "#1a4f8a"},
+    "exchanger":  {"name": "换热器/盘管", "shape": "hexagon", "fill": "#fdeef0", "stroke": "#b0304a"},
+    "sensor":     {"name": "传感器/探头", "shape": "circle", "fill": "#eef6ff", "stroke": "#2a5d9e"},
     "material":   {"name": "物料/样品", "shape": "ellipse", "fill": "#fdeef0", "stroke": "#b0304a"},
     "input":      {"name": "输入", "shape": "parallelogram", "fill": "#eef1ff", "stroke": "#334499"},
     "output":     {"name": "输出", "shape": "parallelogram", "fill": "#eef1ff", "stroke": "#334499"},
@@ -46,6 +51,11 @@ NODE_KINDS = {
     "data":       {"name": "数据/信息", "shape": "rect", "fill": "#eef6ff", "stroke": "#2a5d9e"},
     "external":   {"name": "外部/环境", "shape": "roundrect", "fill": "#f7f7f7", "stroke": "#777777"},
     "note":       {"name": "注释", "shape": "rect", "fill": "#ffffff", "stroke": "#999999", "dashed": True},
+    # 生物来源材料常用的实体类型（figure03 等原始生物学论文）
+    "gene":       {"name": "基因", "shape": "roundrect", "fill": "#eaf7ee", "stroke": "#1e7b45"},
+    "protein":    {"name": "蛋白", "shape": "ellipse", "fill": "#f4f0ff", "stroke": "#5b3fa8"},
+    "complex":    {"name": "复合物", "shape": "hexagon", "fill": "#fff8e1", "stroke": "#a67c00"},
+    "metabolite": {"name": "代谢物/小分子", "shape": "ellipse", "fill": "#fff4e5", "stroke": "#b06a00"},
 }
 
 # ---- 图元规范：流向类型（颜色 + 线型 + 箭头） ------------------------------
@@ -78,7 +88,9 @@ BAND_GAP = 46         # 分带之间的间距
 DENSITY = {
     "normal": {"gap_adv": 72, "gap_cross": 22, "band_gap": 46, "pad_x": 13, "pad_y": 9},
     "compact": {"gap_adv": 54, "gap_cross": 15, "band_gap": 32, "pad_x": 10, "pad_y": 7},
+    "tight": {"gap_adv": 44, "gap_cross": 11, "band_gap": 24, "pad_x": 8, "pad_y": 6},
 }
+MIN_FONT_PT_DEFAULT = 7.0   # 编译时保证的最小字号（最终导出尺寸下的 pt）
 CHANNEL = 16          # 贴边通道宽度
 ARROW_LEN, ARROW_W = 11.0, 7.0
 MIN_W, MIN_H = 72, 40
@@ -229,10 +241,17 @@ def dedupe(pts, eps=0.5):
 # ============================ 规格校验 ======================================
 
 def validate_spec(spec):
-    """结构与语义校验，返回问题列表（空表示通过）。"""
+    """结构与语义校验。
+
+    返回 {"errors": [...], "warnings": [...]}：
+      errors   结构性错误，编译必须中止（ID 非法、端点不存在、类型不对等）
+      warnings 语义/溯源缺陷，编译只告警但仍出图，自检 check 时按错误报告
+    这样 Agent 不会因为少写一个出处而拿不到任何图稿。
+    """
     problems = []
+    soft = []
     if not isinstance(spec, dict):
-        return ["规格根节点必须是对象"]
+        return {"errors": ["规格根节点必须是对象"], "warnings": []}
     if spec.get("schema") != SCHEMA:
         problems.append(f"schema 必须为 {SCHEMA}")
     meta = spec.get("meta") or {}
@@ -273,13 +292,13 @@ def validate_spec(spec):
         ids[i] = n
         extra = set(n) - NODE_FIELDS
         if extra:
-            problems.append(f"节点 {i} 含不支持字段：{sorted(extra)}")
+            soft.append(f"节点 {i} 含不支持字段（已忽略）：{sorted(extra)}")
         if not str(n.get("label", "")).strip():
             problems.append(f"节点 {i} 缺少 label")
         if n.get("kind") not in NODE_KINDS:
             problems.append(f"节点 {i} 的 kind 不在图元规范内：{n.get('kind')!r}")
         if not str(n.get("evidence", "")).strip():
-            problems.append(f"节点 {i} 缺少 evidence（来源定位）")
+            soft.append(f"节点 {i} 缺少 evidence（来源定位）")
         if "step" in n and not (isinstance(n["step"], int) and not isinstance(n["step"], bool)):
             problems.append(f"节点 {i} 的 step 必须是整数")
         if "rank" in n and not isinstance(n["rank"], int):
@@ -292,7 +311,7 @@ def validate_spec(spec):
         labels[str(n.get("label", "")).strip()].append(i)
     for label, owners in labels.items():
         if len(owners) > 1 and not all(str(ids[o].get("tag", "")).strip() for o in owners):
-            problems.append(f"同名部件 {label!r}（{owners}）必须用 tag 区分同类部件")
+            soft.append(f"同名部件 {label!r}（{owners}）必须用 tag 区分同类部件")
 
     eids = set()
     for e in edges:
@@ -308,13 +327,13 @@ def validate_spec(spec):
         eids.add(i)
         extra = set(e) - EDGE_FIELDS
         if extra:
-            problems.append(f"连线 {i} 含不支持字段：{sorted(extra)}")
+            soft.append(f"连线 {i} 含不支持字段（已忽略）：{sorted(extra)}")
         if e.get("from") not in ids or e.get("to") not in ids:
             problems.append(f"连线 {i} 的端点不存在：{e.get('from')} -> {e.get('to')}")
         if e.get("flow") not in FLOW_KINDS:
             problems.append(f"连线 {i} 的 flow 不在图元规范内：{e.get('flow')!r}")
         if not str(e.get("evidence", "")).strip():
-            problems.append(f"连线 {i} 缺少 evidence（来源定位）")
+            soft.append(f"连线 {i} 缺少 evidence（来源定位）")
         if e.get("recycle") is not None and not isinstance(e.get("recycle"), bool):
             problems.append(f"连线 {i} 的 recycle 必须是布尔值")
         for key in ("from_side", "to_side"):
@@ -344,20 +363,20 @@ def validate_spec(spec):
         if not (isinstance(members, list) and members and all(m in ids for m in members)):
             problems.append(f"分组 {g['id']} 的 members 必须是非空节点 ID 数组")
         if not str(g.get("label", "")).strip():
-            problems.append(f"分组 {g['id']} 缺少 label")
+            soft.append(f"分组 {g['id']} 缺少 label")
         if not str(g.get("evidence", "")).strip():
-            problems.append(f"分组 {g['id']} 缺少 evidence")
+            soft.append(f"分组 {g['id']} 缺少 evidence")
     member_owner = {}
     for g in groups:
         for m in g.get("members") or []:
             if m in member_owner:
-                problems.append(f"节点 {m} 同时属于 {member_owner[m]} 和 {g.get('id')}")
+                soft.append(f"节点 {m} 同时属于 {member_owner[m]} 和 {g.get('id')}")
             member_owner[m] = g.get("id")
     for n in nodes:
         if isinstance(n, dict) and n.get("group") and n["group"] not in gids:
-            problems.append(f"节点 {n.get('id')} 的 group 不存在：{n['group']}")
+            soft.append(f"节点 {n.get('id')} 的 group 不存在：{n['group']}")
         if isinstance(n, dict) and n.get("group") and member_owner.get(n.get("id")) != n["group"]:
-            problems.append(f"节点 {n.get('id')} 的 group 与分组成员表不一致")
+            soft.append(f"节点 {n.get('id')} 的 group 与分组成员表不一致")
 
     for z in insets:
         if not isinstance(z, dict) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", str(z.get("id", "")) or ""):
@@ -367,38 +386,38 @@ def validate_spec(spec):
         if not (isinstance(members, list) and members and all(m in ids for m in members)):
             problems.append(f"放大框 {z['id']} 的 members 必须是非空节点 ID 数组")
         if not str(z.get("label", "")).strip():
-            problems.append(f"放大框 {z['id']} 缺少 label")
+            soft.append(f"放大框 {z['id']} 缺少 label")
         if not str(z.get("evidence", "")).strip():
-            problems.append(f"放大框 {z['id']} 缺少 evidence")
+            soft.append(f"放大框 {z['id']} 缺少 evidence")
         if "scale" in z and not (isinstance(z["scale"], (int, float)) and 1 <= z["scale"] <= 4):
             problems.append(f"放大框 {z['id']} 的 scale 必须在 1~4 之间")
 
     for m in missing:
         if not isinstance(m, dict) or not str(m.get("id", "")).strip() or not str(m.get("reason", "")).strip():
-            problems.append(f"missing 条目需要 id 与 reason：{m!r}")
+            soft.append(f"missing 条目需要 id 与 reason：{m!r}")
     declared = {m.get("id") for m in missing if isinstance(m, dict)}
     for holder in list(ids.values()) + list(edges):
         if not isinstance(holder, dict):
             continue
         ev = str(holder.get("evidence", "")).strip()
         if ev and any(tok in ev.lower() for tok in MISSING_TOKENS) and holder.get("id") not in declared:
-            problems.append(f"元素 {holder.get('id')} 的来源标注为缺失，必须写入 missing 列表")
+            soft.append(f"元素 {holder.get('id')} 的来源标注为缺失，必须写入 missing 列表")
 
     # 步骤编号：唯一、连续，且沿有向边必须递增（回流边除外）
     steps = {n["id"]: n["step"] for n in nodes if isinstance(n, dict) and isinstance(n.get("step"), int)}
     if steps:
         nums = sorted(steps.values())
         if nums != list(range(1, len(nums) + 1)):
-            problems.append(f"步骤编号必须从 1 连续编号，当前为 {nums}")
+            soft.append(f"步骤编号必须从 1 连续编号，当前为 {nums}")
         if len(set(nums)) != len(nums):
-            problems.append("步骤编号重复")
+            soft.append("步骤编号重复")
         for e in edges:
             if not isinstance(e, dict) or e.get("recycle") or e.get("flow") == "association":
                 continue
             a, b = e.get("from"), e.get("to")
             if a in steps and b in steps and steps[b] <= steps[a]:
-                problems.append(f"连线 {e.get('id')}：步骤 {steps[a]}（{a}）指向步骤 {steps[b]}（{b}），编号顺序与流向矛盾")
-    return problems
+                soft.append(f"连线 {e.get('id')}：步骤 {steps[a]}（{a}）指向步骤 {steps[b]}（{b}），编号顺序与流向矛盾")
+    return {"errors": problems, "warnings": soft}
 
 
 def compute_ranks(nodes, edges):
@@ -452,6 +471,13 @@ def node_size(node, density="normal"):
         w, h = tw * 1.75 + 2 * pad_x, th * 1.8 + 2 * pad_y
     elif shape == "ellipse":
         w, h = tw * 1.3 + 2 * pad_x, th * 1.45 + 2 * pad_y
+    elif shape == "circle":
+        side = max(tw * 1.25 + 2 * pad_x, th * 1.25 + 2 * pad_y)
+        w, h = side, side
+    elif shape == "cylinder":
+        w, h = tw + 2 * pad_x, th + 2 * pad_y + 24
+    elif shape == "hexagon":
+        w, h = tw * 1.2 + 2 * pad_x, th * 1.3 + 2 * pad_y
     elif shape == "parallelogram":
         w += 20
     if node.get("tag"):
@@ -685,22 +711,48 @@ def find_crossings(spec, routes):
     return crossings, pairs
 
 
+def route_hits(pts, boxes, skip=()):
+    """按自检同样的判据（留 1px 余量）判断走线是否穿过无关节点。"""
+    hits = []
+    for i in range(len(pts) - 1):
+        for nid, b in boxes.items():
+            if nid in skip:
+                continue
+            if seg_hits_box(pts[i], pts[i + 1], b, pad=1):
+                hits.append(nid)
+    return sorted(set(hits))
+
+
 def build_routes(spec, boxes, ports, sides, direction, warnings):
-    """为每条连线生成正交折线；优先走网格 A*，失败时退回简单折线并告警。"""
+    """为每条连线生成正交折线。
+
+    优先走网格 A*；拿到路线后用与自检相同的判据复核，若仍穿过节点则加大障碍余量重试，
+    全部失败才退回简单走线并告警。
+    """
     obstacles = [dict(b) for b in boxes.values()]
     routes = {}
     for e in spec["edges"]:
         p0, p1 = ports[(e["id"], "from")], ports[(e["id"], "to")]
         s0, s1 = sides[(e["id"], "from")], sides[(e["id"], "to")]
+        skip = (e["from"], e["to"])
         if e.get("via"):
             pts = [p0] + [tuple(p) for p in e["via"]] + [p1]
         else:
-            pts = grid_route(p0, s0, p1, s1, obstacles)
-            if pts is None:
+            pts, blockers = None, []
+            # 先用常规网格与余量；通道太窄时依次改用更细网格、更小余量
+            for step, pad in ((8, 6), (8, 4), (6, 3), (4, 2), (4, 1), (3, 1)):
+                cand = grid_route(p0, s0, p1, s1, obstacles, step=step, pad=pad)
+                if cand is None:
+                    continue
+                blockers = route_hits(cand, boxes, skip)
+                pts = cand
+                if not blockers:
+                    break
+            if pts is None or blockers:
                 pts = fallback_route(p0, p1, obstacles, direction)
                 warnings.append(
                     f"连线 {e['id']}（{e['from']}[{s0}] -> {e['to']}[{s1}]）未找到避障通路，已退回简单走线；"
-                    f"候选阻塞节点：{sorted(boxes)}，请调整 rank/order 或用 via 指定通道")
+                    f"受阻节点：{blockers or sorted(boxes)}，请调整 rank/order 或用 via 指定通道")
         routes[e["id"]] = simplify(pts)
     return routes
 
@@ -812,10 +864,11 @@ def compute_layout(spec, direction, band_size, warnings, density="normal"):
         foreign = [seg for eid, segs in other_segments.items() if eid != e["id"] for seg in segs]
         foreign_boxes = [dict(x=min(p[0], q[0]), y=min(p[1], q[1]),
                               w=abs(p[0] - q[0]) + 1, h=abs(p[1] - q[1]) + 1) for p, q in foreign]
-        t_candidates = [e.get("label_pos", 0.5)] + [round(0.05 * k, 2) for k in range(1, 20)
-                                                    if 0.05 * k != e.get("label_pos", 0.5)]
+        t_candidates = [e.get("label_pos", 0.5)] + [round(0.025 * k, 3) for k in range(1, 40)
+                                                    if abs(0.025 * k - e.get("label_pos", 0.5)) > 1e-6]
         offsets = [0, -(lh / 2 + 5), lh / 2 + 5, -(lh + 10), lh + 10, -(lh * 1.8), lh * 1.8,
-                   -(lh * 2.6), lh * 2.6, -(lh * 3.4), lh * 3.4, -(lh * 4.2), lh * 4.2]
+                   -(lh * 2.6), lh * 2.6, -(lh * 3.4), lh * 3.4, -(lh * 4.2), lh * 4.2,
+                   -(lh * 5.2), lh * 5.2, -(lh * 6.2), lh * 6.2]
         best, best_score = None, None
         for avoid_lines in (True, False):
             for t in t_candidates:
@@ -932,17 +985,25 @@ def finalize(lay, meta):
         phys_w, phys_h = tw, th
         if scale < 0.999:
             lay["warnings"].append(f"内容超出目标画布，已整体缩放 {scale:.2f} 倍；请核对最小字号是否仍可读")
-        if scale < 0.6:
-            lay["warnings"].append(f"缩放系数 {scale:.2f} 过小，建议增加分带（meta.bands）或改用更宽的画布")
+    # 最终导出尺寸下的最小字号（细节文字 11px 为最小设计字号）
+    min_font_pt = round(DETAIL_SIZE * 0.75 * scale, 2)
+    need = float(meta.get("min_font_pt", MIN_FONT_PT_DEFAULT))
+    lay["min_font_pt"] = min_font_pt
+    lay["font_ok"] = min_font_pt >= need - 1e-6
+    lay["min_font_required_pt"] = need
+    if not lay["font_ok"]:
+        lay["warnings"].append(
+            f"最小字号只有 {min_font_pt} pt（要求 ≥ {need} pt）：请加大 meta.canvas、增加 meta.bands、"
+            f"减少同层元素或拆成多张图；不要靠缩小字号通过检查")
     lay["viewbox"] = [round(v, 2) for v in viewbox]
     lay["physical"] = {"width": round(phys_w, 2), "height": round(phys_h, 2), "unit": unit, "scale": round(scale, 4)}
     return lay
 
 
 def layout(spec):
-    """布局入口：meta.direction 为 auto 时自动比较方向、分带与密度方案，选最贴合目标画布的一种。
+    """布局入口：自动比较方向、分带与密度方案，优先保证最小字号达标，其次贴合目标画布。
 
-    选型顺序体现"宁可加密布局，也不要把字号缩到看不清"：常规密度放不下时才启用紧凑密度。
+    选型顺序体现"宁可加密布局，也不要把字号缩到看不清"：常规密度放不下时依次尝试紧凑、紧密密度。
     """
     meta = spec.get("meta") or {}
     want = meta.get("direction", "auto")
@@ -953,7 +1014,7 @@ def layout(spec):
         band_opts += [b for b in (2, 3, 4) if b < n_ranks]
     if isinstance(meta.get("bands"), int):
         band_opts = [meta["bands"]]
-    density_opts = [meta["density"]] if meta.get("density") in DENSITY else ["normal", "compact"]
+    density_opts = [meta["density"]] if meta.get("density") in DENSITY else ["normal", "compact", "tight"]
 
     best = None
     scores = []
@@ -966,11 +1027,12 @@ def layout(spec):
                 score = layout_score(lay, meta)
                 scores.append({"direction": d, "bands": b, "density": density, "score": round(score, 4),
                                "canvas_px": [lay["canvas"]["w"], lay["canvas"]["h"]],
-                               "scale": lay["physical"]["scale"]})
+                               "scale": lay["physical"]["scale"], "min_font_pt": lay["min_font_pt"],
+                               "font_ok": lay["font_ok"], "route_failures": lay.get("route_failures", 0)})
                 if best is None or score < best[0]:
                     best = (score, lay)
-        # 常规密度已经能按原尺寸放下时，不再尝试紧凑密度
-        if best and best[1]["physical"]["scale"] >= 0.999:
+        # 该密度已经同时满足最小字号与全部避障走线时，不再尝试更紧的密度
+        if best and best[1]["font_ok"] and best[1].get("route_failures", 0) == 0:
             break
     chosen = best[1]
     chosen["chosen_score"] = round(best[0], 4)
@@ -979,9 +1041,15 @@ def layout(spec):
 
 
 def layout_score(lay, meta):
-    """评分越小越好：最终缩放系数越接近 1 越好，其次是长宽比贴合目标画布。"""
+    """评分越小越好：先看最小字号是否达标、走线是否全部避障成功，再看缩放系数与长宽比。"""
     cw, ch = lay["canvas"]["w"], lay["canvas"]["h"]
-    return fit_cost(cw, ch, target_of(meta))
+    score = fit_cost(cw, ch, target_of(meta))
+    if not lay.get("font_ok", True):
+        score += 2.0
+    failures = sum(1 for w in lay.get("warnings", []) if "未找到避障通路" in w)
+    lay["route_failures"] = failures
+    score += 0.6 * failures
+    return score
 
 
 
@@ -1067,7 +1135,7 @@ def resolve_groups(spec, boxes, warnings):
         if mode == "stripe":
             warnings.append(f"分组 {gid} 的成员跨区或与其他分组重叠，改用左侧色条标识（见图例）")
         groups[gid] = {"mode": mode, "box": frame, "label": g["label"], "members": list(g["members"]),
-                       "evidence": g["evidence"], "color": GROUP_COLORS[len(groups) % len(GROUP_COLORS)]}
+                       "evidence": g.get("evidence", ""), "color": GROUP_COLORS[len(groups) % len(GROUP_COLORS)]}
     return groups
 
 
@@ -1130,7 +1198,7 @@ def build_inset(z, boxes, routes, spec, occupied, direction, warnings, target, b
         warnings.append(f"放大框 {z['id']} 与图形区域重叠，请调整 scale 或位置")
     frame = {"x": round(union["x"] - 4, 1), "y": round(union["y"] - 4, 1),
              "w": round(union["w"] + 8, 1), "h": round(union["h"] + 8, 1)}
-    return {"id": z["id"], "label": z["label"], "evidence": z["evidence"], "members": list(members),
+    return {"id": z["id"], "label": z["label"], "evidence": z.get("evidence", ""), "members": list(members),
             "scale": scale, "box": box, "frame": frame,
             "inner": {"x": round(box["x"] + pad, 1), "y": round(box["y"] + pad + title_h, 1)},
             "source": {"x": union["x"], "y": union["y"], "w": union["w"], "h": union["h"]}}
@@ -1157,7 +1225,21 @@ def shape_polygon(kind, box):
     if kind == "parallelogram":
         k = min(18.0, w * 0.18)
         return [(x + k, y), (x + w, y), (x + w - k, y + h), (x, y + h)]
-    if kind == "ellipse":
+    if kind == "hexagon":
+        k = min(w * 0.22, 26.0)
+        return [(x + k, y), (x + w - k, y), (x + w, y + h / 2), (x + w - k, y + h), (x + k, y + h), (x, y + h / 2)]
+    if kind == "cylinder":
+        ry = min(12.0, h * 0.16)
+        cx = x + w / 2
+        pts = []
+        for i in range(13):                       # 顶部椭圆上半圈（从左到右）
+            a = math.pi + math.pi * i / 12
+            pts.append((cx + w / 2 * math.cos(a), y + ry + ry * math.sin(a)))
+        for i in range(13):                       # 底部椭圆下半圈（从右到左）
+            a = math.pi * i / 12
+            pts.append((cx + w / 2 * math.cos(a), y + h - ry + ry * math.sin(a)))
+        return pts
+    if kind in ("ellipse", "circle"):
         cx, cy = x + w / 2, y + h / 2
         return [(cx + w / 2 * math.cos(a), cy + h / 2 * math.sin(a)) for a in [i * math.pi / 24 for i in range(48)]]
     return [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
@@ -1320,7 +1402,7 @@ def render_svg(spec, lay):
     for gid, g in lay["groups"].items():
         if g["mode"] != "frame":
             parts.append(f'<g id="group-{esc(gid)}" data-mode="stripe" data-color="{esc(g["color"])}" '
-                         f'data-label="{esc(g["label"])}" data-evidence="{esc(g["evidence"])}">')
+                         f'data-label="{esc(g["label"])}" data-evidence="{esc(g.get("evidence", ""))}">')
             for m in g["members"]:
                 b = lay["boxes"][m]
                 parts.append(f'<rect x="{num(b["x"])}" y="{num(b["y"])}" width="4" height="{num(b["h"])}" '
@@ -1328,7 +1410,7 @@ def render_svg(spec, lay):
             parts.append('</g>')
             continue
         parts.append(f'<g id="group-{esc(gid)}" data-mode="frame" data-color="{esc(g["color"])}" '
-                     f'data-label="{esc(g["label"])}" data-evidence="{esc(g["evidence"])}">')
+                     f'data-label="{esc(g["label"])}" data-evidence="{esc(g.get("evidence", ""))}">')
         parts.append(f'<rect x="{num(g["box"]["x"])}" y="{num(g["box"]["y"])}" width="{num(g["box"]["w"])}" '
                      f'height="{num(g["box"]["h"])}" rx="10" ry="10" fill="#fafafa" stroke="{esc(g["color"])}" stroke-width="1.2"/>')
         parts.append(emit_text(g["box"]["x"] + 10, g["box"]["y"] + 16, g["label"], 12, g["color"], "start", "bold"))
@@ -1342,7 +1424,7 @@ def render_svg(spec, lay):
         route = lay["routes"][e["id"]]
         parts.append(f'<g id="edge-{esc(e["id"])}" data-from="{esc(e["from"])}" data-to="{esc(e["to"])}" '
                      f'data-flow="{esc(e["flow"])}" data-recycle="{str(bool(e.get("recycle"))).lower()}" '
-                     f'data-evidence="{esc(e["evidence"])}" data-route="{pts_attr(route)}">')
+                     f'data-evidence="{esc(e.get("evidence", ""))}" data-route="{pts_attr(route)}">')
         parts.extend(emit_edge(e, route, style, crossings=lay.get("crossings", {}).get(e["id"])))
         parts.append('</g>')
     parts.append('</g>')
@@ -1354,7 +1436,7 @@ def render_svg(spec, lay):
         style = NODE_KINDS[n["kind"]]
         info = lay["info"][n["id"]]
         parts.append(f'<g id="node-{esc(n["id"])}" data-kind="{esc(n["kind"])}" data-label="{esc(n["label"])}" '
-                     f'data-evidence="{esc(n["evidence"])}" data-box="{num(box["x"])},{num(box["y"])},{num(box["w"])},{num(box["h"])}">')
+                     f'data-evidence="{esc(n.get("evidence", ""))}" data-box="{num(box["x"])},{num(box["y"])},{num(box["w"])},{num(box["h"])}">')
         parts.extend(emit_shape(n["kind"], box, style))
         cx = box["x"] + box["w"] / 2 + (8 if isinstance(n.get("step"), int) else 0)
         cy = box["y"] + box["h"] / 2 + (8 if n.get("tag") else 0)
@@ -1410,7 +1492,7 @@ def render_svg(spec, lay):
     if meta.get("subtitle"):
         parts.append(emit_text(MARGIN, MARGIN + 26, meta["subtitle"], 11, "#5f6368", "start"))
     for i, note in enumerate(lay["notes"]):
-        parts.append(emit_text(MARGIN, canvas["h"] - MARGIN + 4 - (len(lay["notes"]) - 1 - i) * 18, note, 10.5, "#5f6368", "start"))
+        parts.append(emit_text(MARGIN, canvas["h"] - MARGIN + 4 - (len(lay["notes"]) - 1 - i) * 18, note, DETAIL_SIZE, "#5f6368", "start"))
     parts.append('</g>')
     parts.append('</svg>')
     return "\n".join(parts) + "\n"
@@ -1450,7 +1532,7 @@ def emit_inset(z, lay, spec):
     box, inner, src = z["box"], z["inner"], z["source"]
     scale = z["scale"]
     out = [f'<g id="inset-{esc(z["id"])}" data-members="{esc(",".join(z["members"]))}" '
-           f'data-scale="{num(scale)}" data-evidence="{esc(z["evidence"])}">',
+           f'data-scale="{num(scale)}" data-evidence="{esc(z.get("evidence", ""))}">',
            f'<rect x="{num(box["x"])}" y="{num(box["y"])}" width="{num(box["w"])}" height="{num(box["h"])}" '
            f'fill="#fffdf5" stroke="#a67c00" stroke-width="1.4"/>',
            emit_text(box["x"] + 10, box["y"] + 16, z["label"], 12, "#7a5a00", "start", "bold")]
@@ -1785,19 +1867,19 @@ def evidence_rows(spec):
     for n in spec["nodes"]:
         rows.append({"id": n["id"], "type": "node", "kind": n["kind"], "name": NODE_KINDS[n["kind"]]["name"],
                      "label": n["label"], "detail": n.get("detail", ""), "tag": n.get("tag", ""),
-                     "step": n.get("step", ""), "source": n["evidence"]})
+                     "step": n.get("step", ""), "source": n.get("evidence", "")})
     for e in spec["edges"]:
         rows.append({"id": e["id"], "type": "edge", "kind": e["flow"], "name": FLOW_KINDS[e["flow"]]["name"],
                      "label": f'{e["from"]} -> {e["to"]}', "detail": e.get("label", ""), "tag": "",
-                     "step": "", "source": e["evidence"]})
+                     "step": "", "source": e.get("evidence", "")})
     for g in spec.get("groups") or []:
         rows.append({"id": g["id"], "type": "group", "kind": "group", "name": "分组",
                      "label": g["label"], "detail": ",".join(g["members"]), "tag": "", "step": "",
-                     "source": g["evidence"]})
+                     "source": g.get("evidence", "")})
     for z in spec.get("insets") or []:
         rows.append({"id": z["id"], "type": "inset", "kind": "inset", "name": "局部放大",
                      "label": z["label"], "detail": ",".join(z["members"]), "tag": "", "step": "",
-                     "source": z["evidence"]})
+                     "source": z.get("evidence", "")})
     return rows
 
 
@@ -1809,11 +1891,13 @@ def load_json(path):
 
 def cmd_compile(args):
     spec = load_json(args.spec)
-    problems = validate_spec(spec)
-    if problems:
-        for p in problems:
+    res = validate_spec(spec)
+    if res["errors"]:
+        for p in res["errors"]:
             print("规格错误：" + p, file=sys.stderr)
         return 2
+    for p in res["warnings"]:
+        print("规格告警：" + p, file=sys.stderr)
     lay = layout(spec)
     svg = render_svg(spec, lay)
     out = Path(args.out)
@@ -1821,23 +1905,30 @@ def cmd_compile(args):
     out.write_text(svg, encoding="utf-8")
     side = Path(args.layout) if args.layout else out.with_suffix(".layout.json")
     side.write_text(json.dumps(lay, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    warnings = list(res["warnings"]) + list(lay["warnings"])
     print(json.dumps({
-        "status": "ok", "svg": str(out), "layout": str(side),
+        "status": "ok" if lay["font_ok"] else "needs_more_space",
+        "svg": str(out), "layout": str(side),
         "nodes": len(spec["nodes"]), "edges": len(spec["edges"]),
         "canvas_px": [lay["canvas"]["w"], lay["canvas"]["h"]],
-        "physical": lay["physical"], "warnings": lay["warnings"],
+        "physical": lay["physical"],
+        "density": lay.get("density"), "min_font_pt": lay["min_font_pt"],
+        "min_font_required_pt": lay["min_font_required_pt"], "font_ok": lay["font_ok"],
+        "warnings": warnings,
     }, ensure_ascii=False, indent=1))
     return 0
 
 
 def cmd_check(args):
     spec = load_json(args.spec)
-    problems = validate_spec(spec)
+    res = validate_spec(spec)
     errors, warnings, facts = [], [], {}
-    if problems:
-        errors.extend("规格：" + p for p in problems)
-    else:
-        errors, warnings, facts = check_svg(spec, args.svg)
+    # check 阶段把语义/溯源告警也当作错误报告，编译阶段只告警是为了不阻断出图
+    errors.extend("规格：" + p for p in res["errors"])
+    errors.extend("规格：" + p for p in res["warnings"])
+    if not res["errors"]:
+        errors2, warnings, facts = check_svg(spec, args.svg)
+        errors.extend(errors2)
     report = {"status": "fail" if errors else "ok", "errors": errors, "warnings": warnings, "facts": facts}
     if args.report:
         Path(args.report).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -1847,9 +1938,9 @@ def cmd_check(args):
 
 def cmd_evidence(args):
     spec = load_json(args.spec)
-    problems = validate_spec(spec)
-    if problems:
-        for p in problems:
+    res = validate_spec(spec)
+    if res["errors"]:
+        for p in res["errors"]:
             print("规格错误：" + p, file=sys.stderr)
         return 2
     rows = evidence_rows(spec)
