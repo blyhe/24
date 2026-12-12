@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""离线自测：用 examples/ 里的自拟示例跑通完整链路，并验证异常输入会被正确拒绝。
+
+本脚本不联网、不调用任何外部服务，也不依赖官方测试集。
+用法
+  python tests/selfcheck.py [--out-dir DIR] [--dpi 200]
+输出
+  自测报告 JSON（默认写到临时目录），终端打印每项结果；任一必需项失败则退出码非 0。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+EXAMPLES = ROOT / "examples"
+
+
+def run(cmd):
+    proc = subprocess.run([sys.executable, *cmd], capture_output=True, text=True)
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def parse_json(text):
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return {}
+
+
+def expect(name, cond, detail, results):
+    results.append({"name": name, "ok": bool(cond), "detail": detail})
+    print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else f"  -> {detail}"))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out-dir")
+    ap.add_argument("--dpi", type=int, default=200)
+    args = ap.parse_args(argv)
+    out = Path(args.out_dir) if args.out_dir else Path(tempfile.mkdtemp(prefix="apparatus-selfcheck-"))
+    out.mkdir(parents=True, exist_ok=True)
+    results = []
+
+    # ---- 1. 装置图 / 流程图 / 技术路线图：编译 + 自检 ----
+    for stem in ("example-apparatus", "example-flow", "example-route"):
+        spec = EXAMPLES / f"{stem}.json"
+        svg = out / f"{stem}.svg"
+        code, so, se = run([str(SCRIPTS / "apparatus.py"), "compile", str(spec), "--out", str(svg)])
+        info = parse_json(so)
+        expect(f"{stem} 编译", code == 0 and svg.exists(), se.strip()[:300], results)
+        if code != 0:
+            continue
+        code, so, se = run([str(SCRIPTS / "apparatus.py"), "check", str(spec), str(svg), "--report", str(out / f"{stem}.check.json")])
+        rep = parse_json(so)
+        expect(f"{stem} 自检 errors=0", code == 0 and not rep.get("errors"), json.dumps(rep.get("errors"), ensure_ascii=False)[:300], results)
+        code, so, se = run([str(SCRIPTS / "apparatus.py"), "evidence", str(spec), "--out", str(out / f"{stem}.evidence.csv")])
+        expect(f"{stem} 来源清单", code == 0 and (out / f"{stem}.evidence.csv").exists(), se.strip()[:200], results)
+
+        # ---- 2. 导出 + 真实渲染检查 ----
+        code, so, se = run([str(SCRIPTS / "render.py"), str(svg), "--out-dir", str(out), "--prefix", stem, "--dpi", "300"])
+        rec = parse_json(so)
+        expect(f"{stem} 导出 PDF/PNG", code == 0 and (out / f"{stem}.pdf").exists() and (out / f"{stem}.png").exists(),
+               json.dumps(rec.get("error") or rec.get("attempts"), ensure_ascii=False)[:300], results)
+        if code == 0:
+            code, so, se = run([str(SCRIPTS / "inspect_figure.py"), str(svg), "--pdf", str(out / f"{stem}.pdf"),
+                                "--png", str(out / f"{stem}.png"), "--profile", "journal",
+                                "--report", str(out / f"{stem}.export-checks.json")])
+            rep = parse_json(so)
+            expect(f"{stem} 期刊档位渲染检查 errors=0", code == 0 and not rep.get("errors"),
+                   json.dumps(rep.get("errors"), ensure_ascii=False)[:300], results)
+
+    # ---- 3. 数据图表：编译 + 逐点回查 ----
+    spec = EXAMPLES / "example-chart.json"
+    svg = out / "example-chart.svg"
+    code, so, se = run([str(SCRIPTS / "chart.py"), "compile", str(spec), "--out", str(svg)])
+    expect("example-chart 编译", code == 0 and svg.exists(), se.strip()[:300], results)
+    if code == 0:
+        code, so, se = run([str(SCRIPTS / "chart.py"), "check", str(spec), str(svg), "--report", str(out / "example-chart.check.json")])
+        rep = parse_json(so)
+        expect("example-chart 逐点回查", code == 0 and not rep.get("errors"),
+               json.dumps(rep.get("errors"), ensure_ascii=False)[:300], results)
+        code, so, se = run([str(SCRIPTS / "render.py"), str(svg), "--out-dir", str(out), "--prefix", "example-chart", "--dpi", str(args.dpi)])
+        expect("example-chart 导出", code == 0, se.strip()[:200], results)
+
+    # ---- 4. 局部编辑：授权区域外不得有变化 ----
+    src = out / "example-apparatus.svg"
+    if src.exists():
+        edited = out / "example-apparatus.edited.svg"
+        tree = ET.parse(src)
+        ET.register_namespace("", "http://www.w3.org/2000/svg")
+        touched = False
+        for el in tree.getroot().iter():
+            if el.get("id") == "node-pump":
+                for child in el.iter():
+                    if child.tag.endswith("text") and (child.text or "").strip() == "恒流泵":
+                        child.text = "计量泵"
+                        touched = True
+        tree.write(edited, encoding="utf-8", xml_declaration=True)
+        plan = out / "plan.json"
+        plan.write_text(json.dumps({"allowed_ids": ["node-pump"], "regions": [], "units": "px",
+                                    "reason": "自测：仅改泵的名称"}, ensure_ascii=False), encoding="utf-8")
+        code, so, se = run([str(SCRIPTS / "check_edit.py"), str(src), str(edited), "--plan", str(plan),
+                            "--out-dir", str(out / "edit-check"), "--dpi", "150",
+                            "--report", str(out / "edit-check" / "report.json")])
+        rep = parse_json(so)
+        facts = rep.get("facts") or {}
+        expect("局部编辑 区域外无变化", code == 0 and facts.get("changed_outside") == 0 and facts.get("changed_inside", 0) > 0,
+               json.dumps(rep.get("errors"), ensure_ascii=False)[:300], results)
+        expect("局部编辑 文本变化被记录", "恒流泵" in (facts.get("text_removed") or []) and "计量泵" in (facts.get("text_added") or []),
+               json.dumps(facts.get("text_removed"), ensure_ascii=False)[:200], results)
+    else:
+        expect("局部编辑 区域外无变化", False, "缺少 example-apparatus.svg", results)
+
+    # ---- 5. 异常输入必须被拒绝 ----
+    base = json.loads((EXAMPLES / "example-flow.json").read_text(encoding="utf-8"))
+
+    def mutated(name, fn, expect_err=True):
+        spec = json.loads(json.dumps(base))
+        fn(spec)
+        path = out / f"bad-{name}.json"
+        path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+        code, so, se = run([str(SCRIPTS / "apparatus.py"), "compile", str(path), "--out", str(out / f"bad-{name}.svg")])
+        rejected = code != 0
+        expect(f"异常输入被拒绝：{name}", rejected == expect_err, se.strip()[:300] or "未被拒绝", results)
+
+    def drop_evidence(spec):
+        spec["nodes"][0].pop("evidence")
+
+    def break_numbering(spec):
+        for n in spec["nodes"]:
+            if n.get("step") == 3:
+                n["step"] = 9
+
+    def unmark_recycle(spec):
+        for e in spec["edges"]:
+            if e.get("recycle"):
+                e.pop("recycle")
+
+    def same_label_no_tag(spec):
+        spec["nodes"][1]["label"] = spec["nodes"][0]["label"]
+
+    def dangling_edge(spec):
+        spec["edges"][0]["to"] = "not-exist"
+
+    def missing_not_declared(spec):
+        spec["nodes"][0]["evidence"] = "材料未说明"
+
+    mutated("缺来源", drop_evidence)
+    mutated("编号不连续", break_numbering)
+    mutated("回路未标记", unmark_recycle)
+    mutated("同名部件未区分", same_label_no_tag)
+    mutated("连线端点不存在", dangling_edge)
+    mutated("缺失来源未登记", missing_not_declared)
+
+    # ---- 6. 汇总 ----
+    failed = [r for r in results if not r["ok"]]
+    report = {"status": "fail" if failed else "ok", "total": len(results),
+              "failed": len(failed), "results": results, "out_dir": str(out)}
+    (out / "selfcheck-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"\n共 {len(results)} 项，失败 {len(failed)} 项；报告：{out / 'selfcheck-report.json'}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
