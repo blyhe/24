@@ -1,0 +1,22 @@
+{
+  "schema": "chart-spec/1",
+  "meta": {
+    "title": "图 2 不同温度下的收率对比（示例，非正式案例）",
+    "subtitle": "示例数据，仅用于演示接口",
+    "x_label": "反应温度 (℃)",
+    "y_label": "收率 (%)",
+    "notes": ["B 组 60 ℃ 数据缺失，按缺失值图例标注，未做插补。"]
+  },
+  "chart": {
+    "type": "grouped_bar",
+    "x": "temperature",
+    "group": "group",
+    "y": ["yield_pct", "byproduct_pct"],
+    "series_labels": {"yield_pct": "目标产物收率", "byproduct_pct": "副产物含量"},
+    "y_min": 0,
+    "y_max": 100,
+    "value_labels": true
+  },
+  "data": {"file": "example-chart-data.csv"},
+  "evidence": "示例数据表 example-chart-data.csv 第 2-7 行"
+}

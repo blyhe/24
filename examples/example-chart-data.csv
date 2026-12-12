@@ -1,0 +1,7 @@
+group,temperature,yield_pct,byproduct_pct
+A,25,61.5,3.2
+A,40,72.8,4.1
+A,60,88.4,6.7
+B,25,58.9,2.9
+B,40,70.2,3.8
+B,60,,

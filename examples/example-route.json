@@ -1,0 +1,187 @@
+{
+  "schema": "apparatus-spec/1",
+  "meta": {
+    "title": "图 4 技术路线图（示例，非正式案例）",
+    "subtitle": "示例输入：自拟研究方案，用于演示阶段、里程碑、输入输出与依赖",
+    "direction": "TB",
+    "canvas": {
+      "width": 180,
+      "height": 140,
+      "unit": "mm"
+    },
+    "notes": [
+      "示例数据仅用于演示接口，不代表任何真实研究方案。"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "in1",
+      "label": "已有菌株与文献",
+      "kind": "input",
+      "detail": "输入",
+      "evidence": "示例方案 1.1"
+    },
+    {
+      "id": "st1",
+      "label": "阶段一 表型鉴定",
+      "kind": "stage",
+      "detail": "目标：明确表型差异",
+      "evidence": "示例方案 2.1",
+      "group": "g1"
+    },
+    {
+      "id": "m1",
+      "label": "里程碑 M1",
+      "kind": "milestone",
+      "detail": "表型数据完整",
+      "evidence": "示例方案 2.1 验收点",
+      "group": "g1"
+    },
+    {
+      "id": "st2",
+      "label": "阶段二 机制解析",
+      "kind": "stage",
+      "detail": "目标：定位关键通路",
+      "evidence": "示例方案 2.2",
+      "group": "g2"
+    },
+    {
+      "id": "m2",
+      "label": "里程碑 M2",
+      "kind": "milestone",
+      "detail": "通路假说成立",
+      "evidence": "示例方案 2.2 验收点",
+      "group": "g2"
+    },
+    {
+      "id": "st3",
+      "label": "阶段三 干预验证",
+      "kind": "stage",
+      "detail": "目标：验证因果关系",
+      "evidence": "示例方案 2.3",
+      "group": "g3"
+    },
+    {
+      "id": "m3",
+      "label": "里程碑 M3",
+      "kind": "milestone",
+      "detail": "干预效应可重复",
+      "evidence": "示例方案 2.3 验收点",
+      "group": "g3"
+    },
+    {
+      "id": "out1",
+      "label": "论文与专利",
+      "kind": "output",
+      "detail": "输出",
+      "evidence": "示例方案 3.1"
+    },
+    {
+      "id": "sup",
+      "label": "公共数据平台",
+      "kind": "external",
+      "detail": "支撑条件",
+      "evidence": "示例方案 1.2"
+    }
+  ],
+  "edges": [
+    {
+      "id": "r1",
+      "from": "in1",
+      "to": "st1",
+      "flow": "sequence",
+      "label": "研究基础",
+      "evidence": "示例方案 1.1 → 2.1"
+    },
+    {
+      "id": "r2",
+      "from": "st1",
+      "to": "m1",
+      "flow": "sequence",
+      "evidence": "示例方案 2.1"
+    },
+    {
+      "id": "r3",
+      "from": "m1",
+      "to": "st2",
+      "flow": "sequence",
+      "label": "阶段推进",
+      "evidence": "示例方案 2.1 → 2.2"
+    },
+    {
+      "id": "r4",
+      "from": "st2",
+      "to": "m2",
+      "flow": "sequence",
+      "evidence": "示例方案 2.2"
+    },
+    {
+      "id": "r5",
+      "from": "m2",
+      "to": "st3",
+      "flow": "sequence",
+      "label": "阶段推进",
+      "evidence": "示例方案 2.2 → 2.3"
+    },
+    {
+      "id": "r6",
+      "from": "st3",
+      "to": "m3",
+      "flow": "sequence",
+      "evidence": "示例方案 2.3"
+    },
+    {
+      "id": "r7",
+      "from": "m3",
+      "to": "out1",
+      "flow": "sequence",
+      "label": "成果产出",
+      "evidence": "示例方案 3.1"
+    },
+    {
+      "id": "r8",
+      "from": "sup",
+      "to": "st2",
+      "flow": "dependency",
+      "label": "数据支撑",
+      "evidence": "示例方案 1.2：公共数据平台支撑机制解析"
+    },
+    {
+      "id": "r9",
+      "from": "st1",
+      "to": "st3",
+      "flow": "dependency",
+      "label": "表型基线",
+      "evidence": "示例方案 2.3：干预验证需沿用阶段一表型基线"
+    }
+  ],
+  "groups": [
+    {
+      "id": "g1",
+      "label": "阶段一",
+      "members": [
+        "st1",
+        "m1"
+      ],
+      "evidence": "示例方案 2.1"
+    },
+    {
+      "id": "g2",
+      "label": "阶段二",
+      "members": [
+        "st2",
+        "m2"
+      ],
+      "evidence": "示例方案 2.2"
+    },
+    {
+      "id": "g3",
+      "label": "阶段三",
+      "members": [
+        "st3",
+        "m3"
+      ],
+      "evidence": "示例方案 2.3"
+    }
+  ]
+}

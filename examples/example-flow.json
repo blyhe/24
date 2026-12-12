@@ -1,0 +1,174 @@
+{
+  "schema": "apparatus-spec/1",
+  "meta": {
+    "title": "图 3 样品前处理与检测流程（示例，非正式案例）",
+    "subtitle": "示例输入：自拟工艺描述，用于演示编号、并行、回流与终止条件",
+    "direction": "LR",
+    "canvas": {
+      "width": 180,
+      "height": 140,
+      "unit": "mm"
+    },
+    "notes": [
+      "示例数据仅用于演示接口，不代表任何真实工艺条件。"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "label": "称量样品",
+      "kind": "step",
+      "step": 1,
+      "detail": "0.50 g",
+      "evidence": "示例工艺 第 1 步"
+    },
+    {
+      "id": "s2",
+      "label": "溶解定容",
+      "kind": "step",
+      "step": 2,
+      "detail": "25 mL 容量瓶",
+      "evidence": "示例工艺 第 2 步"
+    },
+    {
+      "id": "s3",
+      "label": "超声提取",
+      "kind": "step",
+      "step": 3,
+      "detail": "40 kHz · 20 min",
+      "evidence": "示例工艺 第 3 步"
+    },
+    {
+      "id": "s4",
+      "label": "离心分离",
+      "kind": "step",
+      "step": 4,
+      "detail": "4000 rpm · 10 min",
+      "evidence": "示例工艺 第 4 步"
+    },
+    {
+      "id": "s5",
+      "label": "过柱净化",
+      "kind": "step",
+      "step": 5,
+      "detail": "C18 小柱",
+      "evidence": "示例工艺 第 5 步"
+    },
+    {
+      "id": "s6",
+      "label": "上机检测",
+      "kind": "step",
+      "step": 6,
+      "detail": "HPLC-UV",
+      "evidence": "示例工艺 第 6 步"
+    },
+    {
+      "id": "d7",
+      "label": "回收率≥80%？",
+      "kind": "decision",
+      "step": 7,
+      "detail": "终止条件",
+      "evidence": "示例工艺 第 7 步"
+    },
+    {
+      "id": "s8",
+      "label": "重新提取",
+      "kind": "step",
+      "step": 8,
+      "detail": "返回第 3 步",
+      "evidence": "示例工艺 第 8 步"
+    },
+    {
+      "id": "s9",
+      "label": "出具报告",
+      "kind": "step",
+      "step": 9,
+      "detail": "含原始谱图",
+      "evidence": "示例工艺 第 9 步"
+    },
+    {
+      "id": "blank",
+      "label": "空白对照",
+      "kind": "material",
+      "detail": "同批次溶剂",
+      "evidence": "示例工艺 第 6 步：每批随行空白"
+    }
+  ],
+  "edges": [
+    {
+      "id": "f1",
+      "from": "s1",
+      "to": "s2",
+      "flow": "sequence",
+      "evidence": "示例工艺 第 1→2 步"
+    },
+    {
+      "id": "f2",
+      "from": "s2",
+      "to": "s3",
+      "flow": "sequence",
+      "evidence": "示例工艺 第 2→3 步"
+    },
+    {
+      "id": "f3",
+      "from": "s3",
+      "to": "s4",
+      "flow": "sequence",
+      "evidence": "示例工艺 第 3→4 步"
+    },
+    {
+      "id": "f4",
+      "from": "s4",
+      "to": "s5",
+      "flow": "sequence",
+      "evidence": "示例工艺 第 4→5 步"
+    },
+    {
+      "id": "f5",
+      "from": "s5",
+      "to": "s6",
+      "flow": "sequence",
+      "evidence": "示例工艺 第 5→6 步"
+    },
+    {
+      "id": "f6",
+      "from": "s6",
+      "to": "d7",
+      "flow": "sequence",
+      "evidence": "示例工艺 第 6→7 步"
+    },
+    {
+      "id": "f7",
+      "from": "d7",
+      "to": "s9",
+      "flow": "sequence",
+      "label": "是",
+      "evidence": "示例工艺 第 7 步：达标则出具报告"
+    },
+    {
+      "id": "f8",
+      "from": "d7",
+      "to": "s8",
+      "flow": "sequence",
+      "label": "否",
+      "evidence": "示例工艺 第 7 步：未达标则重新提取"
+    },
+    {
+      "id": "f9",
+      "from": "s8",
+      "to": "s3",
+      "flow": "recycle",
+      "recycle": true,
+      "label": "回流至第 3 步",
+      "evidence": "示例工艺 第 8 步：返回超声提取"
+    },
+    {
+      "id": "f10",
+      "from": "blank",
+      "to": "s6",
+      "flow": "material",
+      "label": "随行空白",
+      "evidence": "示例工艺 第 6 步：空白与样品同批上机"
+    }
+  ]
+}
